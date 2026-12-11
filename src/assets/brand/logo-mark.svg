@@ -1,47 +1,42 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" role="img" aria-label="CivicFix mark">
   <!--
-    CivicFix logo-mark.svg — "Civic Anchor Ring" mark
-    Concept: A location teardrop whose body opens into a community arc.
-    The pin head carries a small crosshair dot (the "Fix" action).
-    The open ring at the top signals accessibility and community, not a closed seal.
-
-    Construction grid: 48×48 viewBox
-    Stroke weight: 1.75 (matches Lucide icon set convention)
-    Corner radius: 2.5 — consistent with Lucide rounded-line style
-    Primary colour: #0B4F6C  /  Accent: #D97706
+    CivicFix logo-mark.svg — "Civic Shield-Pin" flagship emblem
+    Concept: An open geometric "C" sculpted into a protective location shield-pin,
+    with a folded two-facet warm-amber resolution checkmark emerging cleanly
+    through the upper-right portal.
+    Primary: #0B4F6C (deep civic teal)  /  Accent: #D97706 → #FCD34D (warm amber)
   -->
+  <defs>
+    <linearGradient id="cf-mark-teal" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#137199" />
+      <stop offset="52%" stop-color="#0B4F6C" />
+      <stop offset="100%" stop-color="#063449" />
+    </linearGradient>
+    <linearGradient id="cf-mark-short" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#D97706" />
+      <stop offset="100%" stop-color="#B45309" />
+    </linearGradient>
+    <linearGradient id="cf-mark-long" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#E5850B" />
+      <stop offset="50%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#FCD34D" />
+    </linearGradient>
+  </defs>
 
-  <!-- Outer community arc (open ring — not a closed government seal) -->
-  <!-- Arc sweeps from ~210° to ~330° — open at top, echoing the pin tip -->
   <path
-    d="M 12.5 20 A 11.5 11.5 0 1 1 35.5 20"
-    stroke="#0B4F6C"
-    stroke-width="1.75"
+    d="M 39.36 25.05 C 38.45 30.80, 33.40 36.85, 25.25 43.15 Q 23.50 44.50, 21.75 43.15 C 12.10 35.70, 7.00 28.80, 7.00 20.50 A 16.5 16.5 0 0 1 29.68 5.20 A 3.5 3.5 0 0 1 27.06 11.69 A 9.5 9.5 0 1 0 32.63 23.12 A 3.5 3.5 0 0 1 39.36 25.05 Z"
+    fill="url(#cf-mark-teal)"
+  />
+  <path
+    d="M 18.2 20.5 L 22.6 24.9"
+    stroke="url(#cf-mark-short)"
+    stroke-width="4.6"
     stroke-linecap="round"
-    fill="none"
   />
-
-  <!-- Location pin teardrop body -->
-  <!-- The circle center at (24, 20), r=7. Teardrop tip points down at y=34 -->
   <path
-    d="M 17 20 A 7 7 0 0 1 31 20 C 31 26.5 24 34 24 34 C 24 34 17 26.5 17 20 Z"
-    fill="#0B4F6C"
+    d="M 22.6 24.9 L 39.2 8.3"
+    stroke="url(#cf-mark-long)"
+    stroke-width="4.6"
+    stroke-linecap="round"
   />
-
-  <!-- Inner crosshair dot — white on the pin face (the "Fix" focus point) -->
-  <circle cx="24" cy="20" r="2.5" fill="#ffffff" />
-
-  <!-- Subtle inner ring accent — teal tint for depth at larger sizes -->
-  <circle
-    cx="24"
-    cy="20"
-    r="4.5"
-    stroke="rgba(255,255,255,0.30)"
-    stroke-width="1"
-    fill="none"
-  />
-
-  <!-- Two small accent dots on the open arc ends — community nodes -->
-  <circle cx="12.5" cy="20" r="2" fill="#D97706" />
-  <circle cx="35.5" cy="20" r="2" fill="#D97706" />
 </svg>

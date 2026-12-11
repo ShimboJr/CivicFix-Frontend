@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import PublicNav from '../components/PublicNav';
+import Logo from '../components/Brand/Logo';
 import api from '../services/api';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -915,13 +916,14 @@ export default function Home() {
 
         <div style={{ maxWidth: 720, margin: '0 auto', textAlign: 'center', position: 'relative' }}>
           <div style={{
-            width: 72, height: 72, borderRadius: '50%',
-            background: 'rgba(242,165,65,0.15)', border: '2px solid rgba(242,165,65,0.3)',
+            width: 76, height: 76, borderRadius: 20,
+            background: 'rgba(255,255,255,0.09)', border: '1.5px solid rgba(255,255,255,0.2)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             margin: '0 auto 1.5rem',
+            boxShadow: '0 8px 28px rgba(0,0,0,0.22)',
             animation: 'floatUp 3s ease-in-out infinite',
           }}>
-            <i className="bi bi-geo-alt-fill" style={{ color: '#F2A541', fontSize: '1.8rem' }} />
+            <Logo variant="mark" size={46} reversed />
           </div>
 
           <h2 style={{
@@ -979,6 +981,36 @@ export default function Home() {
           </div>
         </div>
       </section>
+
+      {/* ── Branded Footer ─────────────────────────────────────────────────── */}
+      <footer style={{
+        background: '#052636',
+        borderTop: '1px solid rgba(255,255,255,0.08)',
+        padding: '2rem clamp(1rem, 4vw, 3rem)',
+        color: 'rgba(255,255,255,0.65)',
+        fontSize: '0.85rem',
+      }}>
+        <div style={{
+          maxWidth: 1120, margin: '0 auto',
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          flexWrap: 'wrap', gap: '1.25rem',
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flexWrap: 'wrap' }}>
+            <Link to="/" style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
+              <Logo variant="full" size={26} reversed />
+            </Link>
+            <span style={{ color: 'rgba(255,255,255,0.3)' }}>•</span>
+            <span>Report issues. Stay safe. Strengthen your community.</span>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexWrap: 'wrap' }}>
+            <Link to="/issues" style={{ color: 'rgba(255,255,255,0.72)', textDecoration: 'none' }}>Issues</Link>
+            <Link to="/map" style={{ color: 'rgba(255,255,255,0.72)', textDecoration: 'none' }}>Community Map</Link>
+            <Link to="/login" style={{ color: 'rgba(255,255,255,0.72)', textDecoration: 'none' }}>Sign in</Link>
+            <Link to="/register" style={{ color: '#F59E0B', fontWeight: 600, textDecoration: 'none' }}>Get started</Link>
+          </div>
+        </div>
+      </footer>
 
       {/* Responsive grid override */}
       <style>{`

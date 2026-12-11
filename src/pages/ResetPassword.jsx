@@ -89,7 +89,9 @@ export default function ResetPassword() {
 
         {/* Logo */}
         <div className="cf-auth-logo">
-          <Logo variant="full" size={38} />
+          <Link to="/" style={{ display: 'inline-flex', textDecoration: 'none' }}>
+            <Logo variant="full" size={38} />
+          </Link>
         </div>
 
         <h1 style={{ fontSize: '1.35rem', textAlign: 'center', marginBottom: '0.25rem' }}>

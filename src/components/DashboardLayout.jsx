@@ -20,7 +20,7 @@
  */
 
 import { useState, useCallback } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import NotificationBell from './NotificationBell';
 import SOSButton from './SOSButton';
@@ -151,11 +151,12 @@ function NavItems({ cfg, onLinkClick }) {
 
 // ── Sidebar logo block ────────────────────────────────────────────────────────
 function SidebarLogo({ cfg }) {
+  const homePath = cfg.nav[0]?.to || '/';
   return (
     <div style={{ padding: '1.4rem 1.25rem 1rem', borderBottom: '1px solid rgba(255,255,255,0.09)' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+      <Link to={homePath} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.55rem', textDecoration: 'none' }}>
         <Logo variant="full" size={28} reversed />
-      </div>
+      </Link>
       <div style={{ fontSize: '0.6rem', color: 'rgba(255,255,255,0.35)', textTransform: 'uppercase', letterSpacing: '0.08em', marginTop: '0.35rem' }}>
         {cfg.sectionLabel}
       </div>
@@ -258,7 +259,9 @@ export default function DashboardLayout({ children, title }) {
 
         {/* Brand */}
         <span style={{ flex: 1 }}>
-          <Logo variant="full" size={26} reversed />
+          <Link to={cfg.nav[0]?.to || '/'} style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
+            <Logo variant="full" size={26} reversed />
+          </Link>
         </span>
 
         {/* Bell + avatar — keep accessible on mobile */}
@@ -312,9 +315,9 @@ export default function DashboardLayout({ children, title }) {
           borderBottom: '1px solid rgba(255,255,255,0.09)',
           flexShrink: 0,
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <Link to={cfg.nav[0]?.to || '/'} onClick={closeDrawer} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', textDecoration: 'none' }}>
             <Logo variant="full" size={26} reversed />
-          </div>
+          </Link>
 
           <button
             aria-label="Close navigation menu"

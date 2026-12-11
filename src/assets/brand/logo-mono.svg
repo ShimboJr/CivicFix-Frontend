@@ -1,40 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" role="img" aria-label="CivicFix mark">
-  <!--
-    logo-mono.svg — single colour mark using currentColor.
-    Drop into any element where colour is set via CSS color property.
-    The accent dots also use currentColor so the whole mark scales with one colour.
-  -->
-
-  <!-- Open community arc -->
+  <!-- CivicFix logo-mono.svg — single-colour mark inheriting CSS currentColor -->
   <path
-    d="M 12.5 20 A 11.5 11.5 0 1 1 35.5 20"
-    stroke="currentColor"
-    stroke-width="1.75"
-    stroke-linecap="round"
-    fill="none"
-  />
-
-  <!-- Pin teardrop -->
-  <path
-    d="M 17 20 A 7 7 0 0 1 31 20 C 31 26.5 24 34 24 34 C 24 34 17 26.5 17 20 Z"
+    d="M 39.36 25.05 C 38.45 30.80, 33.40 36.85, 25.25 43.15 Q 23.50 44.50, 21.75 43.15 C 12.10 35.70, 7.00 28.80, 7.00 20.50 A 16.5 16.5 0 0 1 29.68 5.20 A 3.5 3.5 0 0 1 27.06 11.69 A 9.5 9.5 0 1 0 32.63 23.12 A 3.5 3.5 0 0 1 39.36 25.05 Z"
     fill="currentColor"
   />
-
-  <!-- Inner white dot — stays white so the pin reads as a face at any colour -->
-  <circle cx="24" cy="20" r="2.5" fill="white" />
-
-  <!-- Inner ring accent — slightly transparent currentColor -->
-  <circle
-    cx="24"
-    cy="20"
-    r="4.5"
+  <path
+    d="M 18.2 20.5 L 22.6 24.9 L 39.2 8.3"
     stroke="currentColor"
-    stroke-opacity="0.25"
-    stroke-width="1"
-    fill="none"
+    stroke-width="4.6"
+    stroke-linecap="round"
+    stroke-linejoin="round"
   />
-
-  <!-- Community node dots — also currentColor -->
-  <circle cx="12.5" cy="20" r="2" fill="currentColor" />
-  <circle cx="35.5" cy="20" r="2" fill="currentColor" />
 </svg>

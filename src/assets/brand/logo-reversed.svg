@@ -1,39 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" role="img" aria-label="CivicFix mark">
-  <!--
-    logo-reversed.svg — for use on dark backgrounds (#0B4F6C, #0d1b2a, etc.)
-    The arc becomes white, the pin becomes white, accent dots remain amber.
-    Inner dot becomes the brand teal so it contrasts on the white pin face.
-  -->
+  <!-- CivicFix logo-reversed.svg — white + warm amber mark for dark surfaces -->
+  <defs>
+    <linearGradient id="cf-rev-short" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#E5850B" />
+      <stop offset="100%" stop-color="#C26A07" />
+    </linearGradient>
+    <linearGradient id="cf-rev-long" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#E5850B" />
+      <stop offset="50%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#FCD34D" />
+    </linearGradient>
+  </defs>
 
-  <!-- Open community arc — white on dark -->
   <path
-    d="M 12.5 20 A 11.5 11.5 0 1 1 35.5 20"
-    stroke="#ffffff"
-    stroke-width="1.75"
-    stroke-linecap="round"
-    fill="none"
-  />
-
-  <!-- Pin teardrop — white -->
-  <path
-    d="M 17 20 A 7 7 0 0 1 31 20 C 31 26.5 24 34 24 34 C 24 34 17 26.5 17 20 Z"
+    d="M 39.36 25.05 C 38.45 30.80, 33.40 36.85, 25.25 43.15 Q 23.50 44.50, 21.75 43.15 C 12.10 35.70, 7.00 28.80, 7.00 20.50 A 16.5 16.5 0 0 1 29.68 5.20 A 3.5 3.5 0 0 1 27.06 11.69 A 9.5 9.5 0 1 0 32.63 23.12 A 3.5 3.5 0 0 1 39.36 25.05 Z"
     fill="#ffffff"
   />
-
-  <!-- Inner dot — teal so it reads on the white pin -->
-  <circle cx="24" cy="20" r="2.5" fill="#0B4F6C" />
-
-  <!-- Inner ring -->
-  <circle
-    cx="24"
-    cy="20"
-    r="4.5"
-    stroke="rgba(255,255,255,0.30)"
-    stroke-width="1"
-    fill="none"
+  <path
+    d="M 18.2 20.5 L 22.6 24.9"
+    stroke="url(#cf-rev-short)"
+    stroke-width="4.6"
+    stroke-linecap="round"
   />
-
-  <!-- Community node dots — amber accent -->
-  <circle cx="12.5" cy="20" r="2" fill="#D97706" />
-  <circle cx="35.5" cy="20" r="2" fill="#D97706" />
+  <path
+    d="M 22.6 24.9 L 39.2 8.3"
+    stroke="url(#cf-rev-long)"
+    stroke-width="4.6"
+    stroke-linecap="round"
+  />
 </svg>

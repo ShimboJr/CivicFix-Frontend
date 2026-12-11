@@ -1,46 +1,45 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 48" fill="none" role="img" aria-label="CivicFix">
-  <!--
-    CivicFix logo-full.svg — mark + wordmark
-    viewBox: 200×48
-    Mark occupies 0–48, wordmark starts at x=56
-  -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 48" fill="none" role="img" aria-label="CivicFix">
+  <!-- CivicFix logo-full.svg — flagship mark + wordmark (light surfaces) -->
+  <defs>
+    <linearGradient id="cf-full-teal" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#137199" />
+      <stop offset="52%" stop-color="#0B4F6C" />
+      <stop offset="100%" stop-color="#063449" />
+    </linearGradient>
+    <linearGradient id="cf-full-short" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#D97706" />
+      <stop offset="100%" stop-color="#B45309" />
+    </linearGradient>
+    <linearGradient id="cf-full-long" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#E5850B" />
+      <stop offset="50%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#FCD34D" />
+    </linearGradient>
+  </defs>
 
-  <!-- ── Mark (same as logo-mark.svg, anchored top-left) ──────────────── -->
   <path
-    d="M 12.5 20 A 11.5 11.5 0 1 1 35.5 20"
-    stroke="#0B4F6C"
-    stroke-width="1.75"
+    d="M 39.36 25.05 C 38.45 30.80, 33.40 36.85, 25.25 43.15 Q 23.50 44.50, 21.75 43.15 C 12.10 35.70, 7.00 28.80, 7.00 20.50 A 16.5 16.5 0 0 1 29.68 5.20 A 3.5 3.5 0 0 1 27.06 11.69 A 9.5 9.5 0 1 0 32.63 23.12 A 3.5 3.5 0 0 1 39.36 25.05 Z"
+    fill="url(#cf-full-teal)"
+  />
+  <path
+    d="M 18.2 20.5 L 22.6 24.9"
+    stroke="url(#cf-full-short)"
+    stroke-width="4.6"
     stroke-linecap="round"
-    fill="none"
   />
   <path
-    d="M 17 20 A 7 7 0 0 1 31 20 C 31 26.5 24 34 24 34 C 24 34 17 26.5 17 20 Z"
-    fill="#0B4F6C"
+    d="M 22.6 24.9 L 39.2 8.3"
+    stroke="url(#cf-full-long)"
+    stroke-width="4.6"
+    stroke-linecap="round"
   />
-  <circle cx="24" cy="20" r="2.5" fill="#ffffff" />
-  <circle cx="24" cy="20" r="4.5" stroke="rgba(11,79,108,0.20)" stroke-width="1" fill="none" />
-  <circle cx="12.5" cy="20" r="2" fill="#D97706" />
-  <circle cx="35.5" cy="20" r="2" fill="#D97706" />
 
-  <!-- ── Wordmark ───────────────────────────────────────────────────────── -->
-  <!-- "Civic" in brand primary, "Fix" in accent amber -->
-  <!-- Font: DM Sans 700 rendered as text element; browsers use system font -->
   <text
     x="56"
-    y="30"
+    y="33"
     font-family="'DM Sans', 'Inter', system-ui, sans-serif"
-    font-size="22"
-    font-weight="700"
-    letter-spacing="-0.4"
-    fill="#0B4F6C"
-  >Civic</text>
-  <text
-    x="117"
-    y="30"
-    font-family="'DM Sans', 'Inter', system-ui, sans-serif"
-    font-size="22"
-    font-weight="700"
-    letter-spacing="-0.4"
-    fill="#D97706"
-  >Fix</text>
+    font-size="28"
+    font-weight="800"
+    letter-spacing="-0.8"
+  ><tspan fill="#0B4F6C">Civic</tspan><tspan fill="#D97706">Fix</tspan></text>
 </svg>

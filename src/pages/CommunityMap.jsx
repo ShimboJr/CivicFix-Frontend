@@ -139,9 +139,9 @@ export default function CommunityMap() {
         display: 'flex', alignItems: 'center', gap: '1rem',
         justifyContent: 'space-between', flexShrink: 0,
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+        <Link to="/" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.6rem', textDecoration: 'none' }}>
           <Logo variant="full" size={30} reversed />
-        </div>
+        </Link>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
           <span style={{ color: 'rgba(255,255,255,0.7)', fontSize: '0.875rem' }}>

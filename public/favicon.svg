@@ -1,41 +1,46 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" role="img" aria-label="CivicFix">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="CivicFix">
   <!--
-    CivicFix favicon.svg
-    32×32 viewBox — optimised for 16–64 px rendering.
-    At 16 px: the teal pin body reads as a clear location marker.
-    At 32 px: the open arc and amber dots are fully legible.
-
-    The mark is centered in a rounded-square teal background for
-    app-icon contexts (browser tab, bookmarks).
+    CivicFix favicon.svg — premium app icon / browser tab mark
+    64×64 viewBox for razor-sharp rendering from 16×16 favicons up to 512×512 PWA icons.
   -->
+  <defs>
+    <linearGradient id="cf-fav-bg" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#11698F" />
+      <stop offset="55%" stop-color="#0B4F6C" />
+      <stop offset="100%" stop-color="#062F42" />
+    </linearGradient>
+    <linearGradient id="cf-fav-short" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#E5850B" />
+      <stop offset="100%" stop-color="#C26A07" />
+    </linearGradient>
+    <linearGradient id="cf-fav-long" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#E5850B" />
+      <stop offset="50%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#FCD34D" />
+    </linearGradient>
+  </defs>
 
-  <!-- Rounded-square background -->
-  <rect width="32" height="32" rx="7" ry="7" fill="#0B4F6C"/>
+  <!-- Rounded-square deep civic teal tile -->
+  <rect width="64" height="64" rx="15" ry="15" fill="url(#cf-fav-bg)" />
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="14.25" ry="14.25" stroke="rgba(255,255,255,0.14)" stroke-width="1.5" />
 
-  <!--
-    Mark scaled to fit: original 48×48 viewBox scaled to ~28×28 (87.5%)
-    then centered: translate((32-28)/2, (32-28)/2) = translate(2, 2)
-    scale(28/48) = scale(0.583)
-    Combined: translate(2,2) scale(0.583)
-  -->
-  <g transform="translate(2,2) scale(0.583)">
-    <!-- Open community arc — white on dark bg -->
+  <!-- Centered flagship CivicFix mark (48×48 scaled to 46×46, offset (9, 9)) -->
+  <g transform="translate(9, 9) scale(0.9583)">
     <path
-      d="M 12.5 20 A 11.5 11.5 0 1 1 35.5 20"
-      stroke="#ffffff"
-      stroke-width="2.5"
-      stroke-linecap="round"
-      fill="none"
-    />
-    <!-- Pin teardrop — white -->
-    <path
-      d="M 17 20 A 7 7 0 0 1 31 20 C 31 26.5 24 34 24 34 C 24 34 17 26.5 17 20 Z"
+      d="M 39.36 25.05 C 38.45 30.80, 33.40 36.85, 25.25 43.15 Q 23.50 44.50, 21.75 43.15 C 12.10 35.70, 7.00 28.80, 7.00 20.50 A 16.5 16.5 0 0 1 29.68 5.20 A 3.5 3.5 0 0 1 27.06 11.69 A 9.5 9.5 0 1 0 32.63 23.12 A 3.5 3.5 0 0 1 39.36 25.05 Z"
       fill="#ffffff"
     />
-    <!-- Inner dot — teal -->
-    <circle cx="24" cy="20" r="2.5" fill="#0B4F6C"/>
-    <!-- Community node dots — amber -->
-    <circle cx="12.5" cy="20" r="2.5" fill="#D97706"/>
-    <circle cx="35.5" cy="20" r="2.5" fill="#D97706"/>
+    <path
+      d="M 18.2 20.5 L 22.6 24.9"
+      stroke="url(#cf-fav-short)"
+      stroke-width="4.7"
+      stroke-linecap="round"
+    />
+    <path
+      d="M 22.6 24.9 L 39.2 8.3"
+      stroke="url(#cf-fav-long)"
+      stroke-width="4.7"
+      stroke-linecap="round"
+    />
   </g>
 </svg>
