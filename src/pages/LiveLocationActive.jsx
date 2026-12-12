@@ -17,10 +17,10 @@
  */
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useParams, useLocation, useNavigate, Link } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useParams, useLocation, Link } from 'react-router-dom';
 import DashboardLayout from '../components/DashboardLayout';
 import api from '../services/api';
+import { getAccuracyQuality } from '../utils/gpsUtils';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const PING_INTERVAL_MS    = 12_000;  // send a ping every 12 s (throttle)
@@ -57,16 +57,9 @@ function fmtTime(iso) {
   });
 }
 
-// ── Helper — get JWT from localStorage for Beacon fallback ───────────────────
-function getToken() {
-  return localStorage.getItem('civicfix_token') || '';
-}
-
 export default function LiveLocationActive() {
   const { id } = useParams();
   const navState = useLocation().state ?? {};
-  const navigate = useNavigate();
-  const { user } = useAuth();
 
   // ── Core state ─────────────────────────────────────────────────────────────
   const [sessionStatus, setSessionStatus] = useState('active');   // 'active' | 'ended' | 'expired'
@@ -84,6 +77,7 @@ export default function LiveLocationActive() {
   const [pingError, setPingError] = useState('');
   const [pingCount, setPingCount] = useState(0);
   const [lastPingAt, setLastPingAt] = useState(null);
+  const [gpsAccuracy, setGpsAccuracy] = useState(null);
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState('');
   const [showExtend, setShowExtend] = useState(false);
@@ -116,7 +110,8 @@ export default function LiveLocationActive() {
   // ── Refs — used inside closures to avoid stale-state issues ───────────────
   const activeRef           = useRef(true);    // set to false on unmount/stop/expire
   const watchIdRef          = useRef(null);    // geolocation.watchPosition id
-  const latestPosRef        = useRef(null);    // the most recent position from watchPosition
+  const latestPosRef        = useRef(null);    // most recent position from watchPosition
+  const bestWindowPosRef    = useRef(null);    // sharpest fix seen during current ping window
   const pingTimerRef        = useRef(null);    // setInterval id for throttled pings
   const msgPollTimerRef     = useRef(null);    // setInterval id for fallback message polling
   const expiresAtRef        = useRef(expiresAt);
@@ -327,15 +322,29 @@ export default function LiveLocationActive() {
     // away and confirms to both sides that the channel is working.
     let firstPingFired = false;
 
-    // watchPosition — updates latestPosRef on every fix (potentially fast)
+    // watchPosition — tracks latestPosRef AND keeps the sharpest fix seen
+    // within the current 12-second ping window so a transient coarse Wi-Fi
+    // bounce never overrides a locked GPS reading.
     watchIdRef.current = navigator.geolocation.watchPosition(
       (pos) => {
         latestPosRef.current = pos;
+        const acc = pos.coords.accuracy;
+        if (Number.isFinite(acc)) setGpsAccuracy(acc);
+
+        const prevBest = bestWindowPosRef.current;
+        if (
+          !prevBest ||
+          (Number.isFinite(acc) && acc <= (prevBest.coords.accuracy ?? Infinity))
+        ) {
+          bestWindowPosRef.current = pos;
+        }
+
         setGeoError(''); // clear any previous geo error on success
         // Immediate ping on the very first fix — don't wait for the interval
         if (!firstPingFired) {
           firstPingFired = true;
           sendPing(pos);
+          bestWindowPosRef.current = null;
         }
       },
       (err) => {
@@ -345,14 +354,16 @@ export default function LiveLocationActive() {
           setGeoError('GPS signal lost — waiting for fix…');
         }
       },
-      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 5_000 }
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 3_000 }
     );
 
-    // Throttled ping — fires every PING_INTERVAL_MS regardless of how often
-    // watchPosition fires.  This is the primary periodic location update.
+    // Throttled ping — sends the sharpest fix from the current window (or
+    // falls back to latestPosRef if the device emitted no new callback).
     pingTimerRef.current = setInterval(() => {
-      if (latestPosRef.current) {
-        sendPing(latestPosRef.current);
+      const chosen = bestWindowPosRef.current || latestPosRef.current;
+      if (chosen) {
+        bestWindowPosRef.current = null;
+        sendPing(chosen);
       }
     }, PING_INTERVAL_MS);
 
@@ -388,32 +399,35 @@ export default function LiveLocationActive() {
     }
   }, [id, teardown]);
 
-  // ── Extend session ────────────────────────────────────────────────────────
-  // Extend by calling /api/live-location/:id/ping is not an extension endpoint;
-  // we need a server endpoint for extend.  Since there isn't one yet, we handle
-  // this client-side by recalculating expiresAt, capped at MAX_TOTAL_MINUTES
-  // from startedAt.  A real production app would persist this via a PATCH
-  // endpoint — noted with a TODO.
-  // TODO: add PATCH /api/live-location/:id/extend on the server.
-  const handleExtend = useCallback((extraMinutes) => {
+  // ── Extend session (persisted via PATCH /api/live-location/:id/extend) ───
+  const handleExtend = useCallback(async (extraMinutes) => {
     setExtendError('');
     setExtendLoading(true);
 
     const cap = new Date(startedAt.getTime() + MAX_TOTAL_MINUTES * 60_000);
     const current = expiresAtRef.current ?? new Date();
-    const proposed = new Date(current.getTime() + extraMinutes * 60_000);
-    const newExpiry = proposed > cap ? cap : proposed;
+    const maxAdditionalMin = Math.floor((cap.getTime() - current.getTime()) / 60_000);
 
-    if (newExpiry <= (expiresAtRef.current ?? new Date())) {
-      setExtendError(`Session is already at the 8-hour maximum (from start time).`);
+    if (maxAdditionalMin <= 0) {
+      setExtendError('Session is already at the 8-hour maximum (from start time).');
       setExtendLoading(false);
       return;
     }
 
-    setExpiresAt(newExpiry);
-    setShowExtend(false);
-    setExtendLoading(false);
-  }, [startedAt]);
+    const clampedMinutes = Math.min(extraMinutes, maxAdditionalMin);
+
+    try {
+      const { data } = await api.patch(`/live-location/${id}/extend`, {
+        additionalMinutes: clampedMinutes,
+      });
+      setExpiresAt(new Date(data.newExpiresAt));
+      setShowExtend(false);
+    } catch (err) {
+      setExtendError(err.message || 'Could not extend session. Please try again.');
+    } finally {
+      setExtendLoading(false);
+    }
+  }, [id, startedAt]);
 
   // ── One-shot message backfill on mount ────────────────────────────────────
   // Covers the gap between session start and first page load: if an admin sent
@@ -641,27 +655,44 @@ export default function LiveLocationActive() {
         )}
 
         {/* ── Ping heartbeat indicator ──────────────────────────────────── */}
-        {sessionStatus === 'active' && (
-          <div className="cf-card" style={{ padding: '0.9rem 1.1rem', marginBottom: '1.25rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <i className="bi bi-arrow-up-circle" style={{ color: 'var(--cf-primary)', fontSize: '1rem' }} />
-                <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--cf-text)' }}>
-                  Location pings sent
-                </span>
+        {sessionStatus === 'active' && (() => {
+          const gpsQuality = getAccuracyQuality(gpsAccuracy);
+          return (
+            <div className="cf-card" style={{ padding: '0.9rem 1.1rem', marginBottom: '1.25rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <i className="bi bi-arrow-up-circle" style={{ color: 'var(--cf-primary)', fontSize: '1rem' }} />
+                  <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--cf-text)' }}>
+                    Location pings sent
+                  </span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                  {gpsAccuracy != null && (
+                    <span style={{
+                      fontSize:     '0.7rem',
+                      fontWeight:   600,
+                      padding:      '0.14rem 0.5rem',
+                      borderRadius: 999,
+                      background:   gpsQuality.bg,
+                      color:        gpsQuality.color,
+                    }}>
+                      ±{Math.round(gpsAccuracy)} m · {gpsQuality.label}
+                    </span>
+                  )}
+                  <span style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--cf-primary)' }}>
+                    {pingCount}
+                  </span>
+                </div>
               </div>
-              <span style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--cf-primary)' }}>
-                {pingCount}
-              </span>
+              {lastPingAt && (
+                <p style={{ margin: '0.3rem 0 0', fontSize: '0.75rem', color: 'var(--cf-text-muted)' }}>
+                  Last ping: {lastPingAt.toLocaleTimeString()}
+                  &nbsp;·&nbsp;Next ping in ~{Math.round(PING_INTERVAL_MS / 1000)} s
+                </p>
+              )}
             </div>
-            {lastPingAt && (
-              <p style={{ margin: '0.3rem 0 0', fontSize: '0.75rem', color: 'var(--cf-text-muted)' }}>
-                Last ping: {lastPingAt.toLocaleTimeString()}
-                &nbsp;·&nbsp;Next ping in ~{Math.round(PING_INTERVAL_MS / 1000)} s
-              </p>
-            )}
-          </div>
-        )}
+          );
+        })()}
 
         {/* ── Admin messages panel — quiet, poll-based, zero OS alerts ─────
              Rendered whenever active AND the server has sent at least one

@@ -269,7 +269,7 @@ export default function SessionMessagingPanel({
               textAlign:    'right',
               flexShrink:   0,
             }}>
-              Tracking still active
+              {isActive ? 'Tracking still active' : 'Session ended'}
             </span>
           </div>
         )}

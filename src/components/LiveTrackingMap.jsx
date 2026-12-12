@@ -3,96 +3,103 @@
  *
  * Admin-only component that renders a Leaflet map for a LiveLocationSession.
  *
- * ── ACTIVE session ────────────────────────────────────────────────────────────
- *   Polls GET /api/live-location/:id every ~10 seconds and shows:
- *     • A marker at currentLocation (the most recent ping)
- *     • An accuracy circle around it (same pattern as LocationPicker)
- *     • A polyline connecting all points in locationTrail (movement pattern)
- *     • "Last updated X seconds ago" relative time in the footer
- *     • Staleness warning if >60 s have elapsed since the last ping
- *     • Session status chip
+ * ── GPS Drift & Stationary Handling ───────────────────────────────────────────
+ *   Raw GPS pings jitter within ±8–35 m even when a person has not moved.
+ *   We run every session's trail through `processLocationTrail()` (utils/gpsUtils):
+ *     • Stationary session  → renders a single crisp beacon/pin + accuracy circle
+ *       and a "Stationary" badge — NEVER draws a distorted zig-zag stub line.
+ *     • Moving session      → renders a smooth dual-layer route line (white halo
+ *       casing + civic-blue path), start & end markers, and total distance moved.
  *
- * ── ENDED / EXPIRED session ───────────────────────────────────────────────────
- *   Performs ONE final fetch on mount (no polling) then renders a clearly-labelled
- *   static "Movement History" view:
- *     • Full polyline of the complete locationTrail
- *     • Distinct green start marker labelled "Sharing started here"
- *     • Distinct red end marker labelled "Last known location"
- *     • Hoverable/tappable trail points showing each point's timestamp
- *     • A share-window caption: "Shared from {startedAt} to {endedAt|expiresAt}"
- *   No staleness language ("last updated X ago") — that framing only makes sense
- *   for a live session.
- *
- * Trade-off note (visible in UI for active sessions):
- *   This uses polling, not push-based real-time.  Position updates on the admin
- *   map lag the resident's actual position by up to ~10 seconds — the polling
- *   interval.  Acceptable for this deployment; a genuine real-time upgrade would
- *   require Pusher or Ably because the serverless backend cannot hold a
- *   persistent WebSocket connection.
+ * ── Interactive Ergonomics ────────────────────────────────────────────────────
+ *   • Street ↔ Satellite layer toggle (crucial where street labels are sparse)
+ *   • Smart Auto-Follow: pans smoothly on new pings, pauses immediately if the
+ *     admin drags the map to inspect surroundings, and offers a one-tap Re-center
+ *   • Responsive `MapResizer` so tiles never clip on orientation/drawer changes
+ *   • Custom pulsing live beacon marker (active) and clean Start/End markers (ended)
  *
  * Props:
  *   sessionId        {string}  — LiveLocationSession._id to track
  *   onEnded          {fn?}     — optional callback fired when status turns non-active
- *                               (receives the new status string; does NOT mean the
- *                               map disappears — the parent must decide that)
- *   onLocationUpdate {fn?}     — optional callback fired after every successful
- *                               fetch (initial load + every poll).  Receives the
- *                               full session object so the parent can reactively
- *                               reflect the latest currentLocation (e.g. for an
- *                               "Open in Maps" link that always points to the
- *                               most-recent known position, not a one-time snapshot).
+ *   onLocationUpdate {fn?}     — optional callback fired after every successful fetch
  */
 
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import {
   MapContainer,
-  TileLayer,
   Marker,
   Circle,
   Polyline,
   CircleMarker,
   Tooltip,
   useMap,
+  useMapEvents,
 } from 'react-leaflet';
 import L from 'leaflet';
 import api from '../services/api';
+import {
+  processLocationTrail,
+  formatDistance,
+  getAccuracyQuality,
+  isSameCoord,
+} from '../utils/gpsUtils';
+import { BaseTileLayer, MapLayerToggle, MapResizer } from './MapControls';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const POLL_INTERVAL_MS   = 10_000;   // 10-second polling cadence (active only)
 const STALE_THRESHOLD_MS = 60_000;   // warn if lastPingAt > 60 s ago
 const DEFAULT_CENTER     = [6.5244, 3.3792]; // Lagos — same as LocationPicker
-const DEFAULT_ZOOM       = 15;
+const DEFAULT_ZOOM       = 16;
 
-// Accuracy-circle appearance — same palette as LocationPicker
-const ACCURACY_CIRCLE_OPTIONS = {
+// Accuracy-circle appearance (live red, history slate-teal)
+const LIVE_ACCURACY_CIRCLE_OPTIONS = {
   color:       '#dc2626',
   fillColor:   '#ef4444',
   fillOpacity: 0.10,
   weight:      1.5,
 };
 
-// Trail polyline style (active)
-const TRAIL_OPTIONS = {
-  color:     '#2563eb',
-  weight:    3,
-  opacity:   0.65,
-  dashArray: '6 4',
+const HISTORY_ACCURACY_CIRCLE_OPTIONS = {
+  color:       '#0B4F6C',
+  fillColor:   '#0B4F6C',
+  fillOpacity: 0.08,
+  weight:      1.5,
+  dashArray:   '4 4',
 };
 
-// Trail polyline style (history — solid, more visible)
-const HISTORY_TRAIL_OPTIONS = {
+// Dual-layer polyline styling — white casing underneath keeps the path legible
+// on both OpenStreetMap Street tiles and Esri Satellite imagery.
+const TRAIL_CASING_OPTIONS = {
+  color:   '#ffffff',
+  weight:  6.5,
+  opacity: 0.85,
+  lineCap: 'round',
+  lineJoin:'round',
+};
+
+const TRAIL_ACTIVE_OPTIONS = {
   color:     '#2563eb',
   weight:    3.5,
-  opacity:   0.75,
+  opacity:   0.92,
+  lineCap:   'round',
+  lineJoin:  'round',
 };
 
-// Hoverable point style (history)
+const TRAIL_HISTORY_OPTIONS = {
+  color:     '#0B4F6C',
+  weight:    3.5,
+  opacity:   0.92,
+  lineCap:   'round',
+  lineJoin:  'round',
+};
+
+// Hoverable point style (history — only shown for distinct movement waypoints)
 const HISTORY_POINT_OPTIONS = {
-  radius:      5,
-  color:       '#2563eb',
-  fillColor:   '#93c5fd',
-  fillOpacity: 0.85,
-  weight:      1.5,
+  radius:      4.5,
+  color:       '#ffffff',
+  fillColor:   '#0B4F6C',
+  fillOpacity: 0.95,
+  weight:      1.75,
 };
 
 // Status chip colours
@@ -103,22 +110,61 @@ const STATUS_CHIPS = {
 };
 
 // ── Custom Leaflet icons ───────────────────────────────────────────────────────
-function makeIcon(color, label) {
+function makeDotIcon(color, label, size = 16) {
+  const half = size / 2;
   return L.divIcon({
     className: '',
     html: `
       <div style="
         background:${color};border:2.5px solid #fff;
-        border-radius:50%;width:16px;height:16px;
-        box-shadow:0 2px 6px rgba(0,0,0,0.35);
-        display:flex;align-items:center;justify-content:center;
+        border-radius:50%;width:${size}px;height:${size}px;
+        box-shadow:0 2px 6px rgba(0,0,0,0.38);
       " title="${label}"></div>`,
-    iconSize:   [16, 16],
-    iconAnchor: [8, 8],
+    iconSize:   [size, size],
+    iconAnchor: [half, half],
   });
 }
-const START_ICON = makeIcon('#16a34a', 'Sharing started here');
-const END_ICON   = makeIcon('#dc2626', 'Last known location');
+
+// Pulsing red GPS beacon for an active live session
+const LIVE_BEACON_ICON = L.divIcon({
+  className: '',
+  html: `
+    <div style="position:relative;width:28px;height:28px;display:flex;align-items:center;justify-content:center;">
+      <span style="
+        position:absolute;inset:0;border-radius:50%;
+        background:rgba(220,38,38,0.28);
+        animation:ltm-beacon-ring 1.8s ease-out infinite;
+      "></span>
+      <span style="
+        position:relative;width:15px;height:15px;border-radius:50%;
+        background:#dc2626;border:3px solid #ffffff;
+        box-shadow:0 2px 8px rgba(185,28,28,0.55);
+      "></span>
+    </div>`,
+  iconSize:   [28, 28],
+  iconAnchor: [14, 14],
+});
+
+// Single clean stationary anchor icon for ended sessions with no movement
+const STATIONARY_END_ICON = L.divIcon({
+  className: '',
+  html: `
+    <div style="position:relative;width:24px;height:24px;display:flex;align-items:center;justify-content:center;">
+      <span style="
+        width:18px;height:18px;border-radius:50%;
+        background:#0B4F6C;border:3px solid #ffffff;
+        box-shadow:0 2px 8px rgba(11,79,108,0.45);
+        display:flex;align-items:center;justify-content:center;
+      ">
+        <span style="width:5px;height:5px;border-radius:50%;background:#F59E0B;"></span>
+      </span>
+    </div>`,
+  iconSize:   [24, 24],
+  iconAnchor: [12, 12],
+});
+
+const START_ICON = makeDotIcon('#16a34a', 'Sharing started here', 16);
+const END_ICON   = makeDotIcon('#dc2626', 'Last known location',  16);
 
 // ── Helper — relative time string ─────────────────────────────────────────────
 function relativeTime(dateStr) {
@@ -142,28 +188,48 @@ function fmtDateTime(dateStr) {
   });
 }
 
-// ── Sub-component: imperatively pans the map to a new centre ─────────────────
-// Must be rendered inside <MapContainer> to have access to the Leaflet map instance.
-function MapPanner({ center }) {
+// ── Sub-component: smart auto-follow + exposes imperative map ref ─────────────
+function LiveMapController({ center, followLive, onUserDrag, mapInstanceRef }) {
   const map = useMap();
+
   useEffect(() => {
-    if (center && map) {
+    if (mapInstanceRef) mapInstanceRef.current = map;
+  }, [map, mapInstanceRef]);
+
+  // Pause auto-follow when the admin manually drags the map so it doesn't
+  // yank the viewport away while they inspect nearby roads or landmarks.
+  useMapEvents({
+    dragstart: () => {
+      if (onUserDrag) onUserDrag();
+    },
+  });
+
+  useEffect(() => {
+    if (followLive && center && map) {
       map.panTo(center, { animate: true, duration: 0.6 });
     }
-  }, [center, map]);
+  }, [center, followLive, map]);
+
   return null;
 }
 
-// ── Sub-component: fits map bounds to show the full trail ─────────────────────
-function BoundsFitter({ positions }) {
-  const map    = useMap();
-  const fitted = useRef(false);
+// ── Sub-component: fits map bounds once per finished session ──────────────────
+function BoundsFitter({ positions, sessionId }) {
+  const map      = useMap();
+  const fittedId = useRef(null);
+
   useEffect(() => {
-    if (!fitted.current && positions.length >= 2 && map) {
-      map.fitBounds(positions, { padding: [40, 40], maxZoom: 17 });
-      fitted.current = true;
+    if (!map || !positions.length) return;
+    if (fittedId.current === sessionId) return;
+
+    if (positions.length >= 2) {
+      map.fitBounds(positions, { padding: [44, 44], maxZoom: 17 });
+    } else {
+      map.setView(positions[0], 16, { animate: false });
     }
-  }, [positions, map]);
+    fittedId.current = sessionId;
+  }, [positions, sessionId, map]);
+
   return null;
 }
 
@@ -175,10 +241,13 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
   const [relPingTime,  setRelPingTime]  = useState('');
   const [isStale,      setIsStale]      = useState(false);
   const [mapReady,     setMapReady]     = useState(false);
+  const [mapLayer,     setMapLayer]     = useState('street');   // 'street' | 'satellite'
+  const [followLive,   setFollowLive]   = useState(true);
 
-  const pollerRef   = useRef(null);
-  const tickerRef   = useRef(null);  // 1-s UI clock for relative time
-  const isActiveRef = useRef(true);  // false once status != 'active' or unmount
+  const pollerRef      = useRef(null);
+  const tickerRef      = useRef(null);  // 1-s UI clock for relative time
+  const isActiveRef    = useRef(true);  // false once status != 'active' or unmount
+  const mapInstanceRef = useRef(null);
 
   // ── Fetch session data ────────────────────────────────────────────────────
   const fetchSession = useCallback(async () => {
@@ -187,11 +256,8 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
       setSession(data);
       setFetchError('');
 
-      // Notify parent of the latest session data so it can reactively update
-      // anything that depends on currentLocation (e.g. an "Open in Maps" link).
       if (onLocationUpdate) onLocationUpdate(data);
 
-      // Stop polling once session is no longer active
       if (data.status !== 'active') {
         isActiveRef.current = false;
         clearInterval(pollerRef.current);
@@ -210,9 +276,6 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
     isActiveRef.current = true;
     fetchSession();
 
-    // Polling and the 1-second ticker are only meaningful while the session
-    // is active.  fetchSession() turns them off automatically if the first
-    // response comes back with a non-active status.
     pollerRef.current = setInterval(() => {
       if (isActiveRef.current) fetchSession();
     }, POLL_INTERVAL_MS);
@@ -238,33 +301,70 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
 
-  // ── Derived map data ──────────────────────────────────────────────────────
-  const isFinished = session && session.status !== 'active';
+  // ── Process raw trail to eliminate stationary GPS jitter & outliers ───────
+  const processed = useMemo(
+    () => processLocationTrail(session?.locationTrail, session?.currentLocation),
+    [session?.locationTrail, session?.currentLocation]
+  );
 
-  const currentPos = session?.currentLocation
-    ? [session.currentLocation.latitude, session.currentLocation.longitude]
-    : null;
+  const isFinished = Boolean(session && session.status !== 'active');
 
-  const accuracyM = session?.currentLocation?.accuracy ?? null;
+  // When stationary, anchor cleanly on the sharpest point so the marker never
+  // hops erratically between noisy readings.  When moving, use latest fix.
+  const activePoint = processed.isStationary
+    ? (processed.anchorPoint ?? session?.currentLocation ?? null)
+    : (session?.currentLocation ?? processed.filteredPoints[processed.filteredPoints.length - 1] ?? null);
 
-  // Full trail — includes timestamp on each point for tooltips
-  const trailPoints = (session?.locationTrail ?? [])
-    .filter((p) => p.latitude != null && p.longitude != null);
+  const currentPos = useMemo(
+    () => (activePoint ? [activePoint.latitude, activePoint.longitude] : null),
+    [activePoint]
+  );
 
-  const trailPositions = trailPoints.map((p) => [p.latitude, p.longitude]);
+  const accuracyM      = activePoint?.accuracy ?? session?.currentLocation?.accuracy ?? null;
+  const accuracyBadge  = getAccuracyQuality(accuracyM);
 
-  // Start and end for history view
-  const startPoint = trailPoints.length > 0 ? trailPoints[0] : null;
-  const endPoint   = trailPoints.length > 0 ? trailPoints[trailPoints.length - 1] : null;
+  const filteredPoints = processed.filteredPoints;
+  const trailPositions = useMemo(
+    () => filteredPoints.map((p) => [p.latitude, p.longitude]),
+    [filteredPoints]
+  );
 
-  const startPos = startPoint ? [startPoint.latitude, startPoint.longitude] : null;
-  const endPos   = endPoint   ? [endPoint.latitude,   endPoint.longitude]   : null;
+  const showMovementLine = !processed.isStationary && trailPositions.length >= 2;
+
+  const startPoint = filteredPoints.length > 0 ? filteredPoints[0] : null;
+  const endPoint   = filteredPoints.length > 0 ? filteredPoints[filteredPoints.length - 1] : null;
+
+  const startPos = useMemo(
+    () => (startPoint ? [startPoint.latitude, startPoint.longitude] : null),
+    [startPoint]
+  );
+  const endPos = useMemo(
+    () => (endPoint ? [endPoint.latitude, endPoint.longitude] : null),
+    [endPoint]
+  );
+
+  const hasDistinctEnd = Boolean(endPos && startPos && !isSameCoord(startPos, endPos));
 
   // Share-window caption: "Shared from X to Y"
-  const sessionStartedAt = session?.locationTrail?.[0]?.timestamp ?? session?.createdAt;
+  const sessionStartedAt = session?.locationTrail?.[0]?.timestamp ?? session?.startedAt ?? session?.createdAt;
   const sessionEndedAt   = session?.endedAt ?? session?.expiresAt;
 
   const statusChip = STATUS_CHIPS[session?.status] ?? STATUS_CHIPS.expired;
+
+  // ── Re-center / Fit handler ───────────────────────────────────────────────
+  const handleRecenter = useCallback(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    if (!isFinished && currentPos) {
+      setFollowLive(true);
+      map.flyTo(currentPos, Math.max(map.getZoom(), 16), { duration: 0.6 });
+    } else if (showMovementLine) {
+      map.fitBounds(trailPositions, { padding: [44, 44], maxZoom: 17, animate: true });
+    } else if (startPos) {
+      map.flyTo(startPos, 16, { duration: 0.6 });
+    }
+  }, [isFinished, currentPos, showMovementLine, trailPositions, startPos]);
 
   // ── Loading ───────────────────────────────────────────────────────────────
   if (loading) {
@@ -304,6 +404,9 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
     : '0 0 0 3px rgba(220,38,38,0.12), 0 4px 16px rgba(185,28,28,0.1)';
   const headerBg       = isFinished ? '#f8fafc' : '#fff5f5';
 
+  // Clamp visual radius to avoid flooding the entire continent on 5km cell bounces
+  const visualAccuracyRadius = accuracyM != null && accuracyM > 0 ? Math.min(accuracyM, 500) : null;
+
   // ── Render ────────────────────────────────────────────────────────────────
   return (
     <div
@@ -323,7 +426,7 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
         borderBottom: '1px solid rgba(100,116,139,0.18)',
         display:      'flex',
         alignItems:   'center',
-        gap:          '0.65rem',
+        gap:          '0.6rem',
         flexWrap:     'wrap',
       }}>
         {/* Pulsing dot — only when active */}
@@ -363,7 +466,7 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
           {isFinished ? 'Movement History' : 'Live Location Tracking'}
         </span>
 
-        {/* Status chip */}
+        {/* Session status chip */}
         <span style={{
           display:       'inline-flex',
           alignItems:    'center',
@@ -380,6 +483,27 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
           {session?.status ?? 'unknown'}
         </span>
 
+        {/* Movement state chip (Stationary vs Moving) */}
+        {(currentPos || startPos) && (
+          <span style={{
+            display:      'inline-flex',
+            alignItems:   'center',
+            gap:          '0.28rem',
+            padding:      '0.15rem 0.58rem',
+            background:   processed.isStationary ? '#f1f5f9' : '#eff6ff',
+            border:       `1px solid ${processed.isStationary ? '#cbd5e1' : '#93c5fd'}`,
+            borderRadius: 999,
+            fontSize:     '0.72rem',
+            fontWeight:   600,
+            color:        processed.isStationary ? '#475569' : '#1d4ed8',
+          }}>
+            <i className={`bi ${processed.isStationary ? 'bi-record-circle' : 'bi-signpost-split'}`} />
+            {processed.isStationary
+              ? 'Stationary'
+              : `Moved ${formatDistance(processed.totalDistanceM)}`}
+          </span>
+        )}
+
         {/* Reporter name */}
         {session?.reporter?.name && (
           <span style={{ fontSize: '0.8rem', color: 'var(--cf-text-secondary)', marginLeft: 'auto' }}>
@@ -392,15 +516,15 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
       {/* ── Share-window caption (finished sessions only) ────────────────── */}
       {isFinished && (sessionStartedAt || sessionEndedAt) && (
         <div style={{
-          padding:     '0.55rem 1rem',
-          background:  '#f1f5f9',
-          borderBottom:'1px solid #e2e8f0',
-          fontSize:    '0.8rem',
-          color:       '#475569',
-          display:     'flex',
-          alignItems:  'center',
-          gap:         '0.45rem',
-          flexWrap:    'wrap',
+          padding:      '0.55rem 1rem',
+          background:   '#f1f5f9',
+          borderBottom: '1px solid #e2e8f0',
+          fontSize:     '0.8rem',
+          color:        '#475569',
+          display:      'flex',
+          alignItems:   'center',
+          gap:          '0.45rem',
+          flexWrap:     'wrap',
         }}>
           <i className="bi bi-calendar-range" style={{ color: '#64748b', flexShrink: 0 }} />
           <span>
@@ -410,11 +534,11 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
               <> to <strong>{fmtDateTime(sessionEndedAt)}</strong></>
             )}
           </span>
-          {trailPoints.length > 0 && (
-            <span style={{ marginLeft: 'auto', fontStyle: 'italic', color: '#64748b' }}>
-              {trailPoints.length} location point{trailPoints.length !== 1 ? 's' : ''} recorded
-            </span>
-          )}
+          <span style={{ marginLeft: 'auto', fontStyle: 'italic', color: '#64748b' }}>
+            {processed.isStationary
+              ? `Stationary · ${processed.validPoints.length} ping${processed.validPoints.length !== 1 ? 's' : ''} received`
+              : `${formatDistance(processed.totalDistanceM)} travelled · ${filteredPoints.length} path waypoints`}
+          </span>
         </div>
       )}
 
@@ -423,71 +547,92 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
         <div
           role="alert"
           style={{
-            padding:     '0.6rem 1rem',
-            background:  '#fef3c7',
-            borderBottom:'1px solid #f59e0b',
-            display:     'flex',
-            gap:         '0.5rem',
-            alignItems:  'center',
-            fontSize:    '0.8125rem',
-            color:       '#92400e',
+            padding:      '0.6rem 1rem',
+            background:   '#fef3c7',
+            borderBottom: '1px solid #f59e0b',
+            display:      'flex',
+            gap:          '0.5rem',
+            alignItems:   'center',
+            fontSize:     '0.8125rem',
+            color:        '#92400e',
           }}
         >
           <i className="bi bi-exclamation-triangle-fill" style={{ color: '#d97706', flexShrink: 0 }} />
-          <strong>No pings received for over 60 seconds.</strong>
-          &nbsp;The resident may have lost connection, locked their screen, or be in a signal dead zone.
-          This silence is itself operationally significant — attempt contact via phone.
+          <span>
+            <strong>No pings received for over 60 seconds.</strong>{' '}
+            The resident may have lost connection, locked their screen, or be in a signal dead zone.
+            Attempt contact via phone.
+          </span>
         </div>
       )}
 
-      {/* ── Legend (finished sessions with a trail) ──────────────────────── */}
-      {isFinished && trailPositions.length > 0 && (
+      {/* ── Legend (finished sessions) ───────────────────────────────────── */}
+      {isFinished && (startPos || currentPos) && (
         <div style={{
-          padding:     '0.45rem 1rem',
-          background:  '#f8fafc',
-          borderBottom:'1px solid #e2e8f0',
-          display:     'flex',
-          gap:         '1.25rem',
-          flexWrap:    'wrap',
-          fontSize:    '0.76rem',
-          color:       '#475569',
-          alignItems:  'center',
+          padding:      '0.45rem 1rem',
+          background:   '#f8fafc',
+          borderBottom: '1px solid #e2e8f0',
+          display:      'flex',
+          gap:          '1.1rem',
+          flexWrap:     'wrap',
+          fontSize:     '0.76rem',
+          color:        '#475569',
+          alignItems:   'center',
         }}>
-          <span style={{ display:'flex', alignItems:'center', gap:'0.35rem' }}>
-            <span style={{
-              width:12, height:12, borderRadius:'50%',
-              background:'#16a34a', border:'2px solid #fff',
-              boxShadow:'0 1px 3px rgba(0,0,0,0.3)',
-              display:'inline-block', flexShrink:0,
-            }}/>
-            Sharing started here
-          </span>
-          <span style={{ display:'flex', alignItems:'center', gap:'0.35rem' }}>
-            <span style={{
-              width:12, height:12, borderRadius:'50%',
-              background:'#dc2626', border:'2px solid #fff',
-              boxShadow:'0 1px 3px rgba(0,0,0,0.3)',
-              display:'inline-block', flexShrink:0,
-            }}/>
-            Last known location
-          </span>
-          <span style={{ display:'flex', alignItems:'center', gap:'0.35rem' }}>
-            <span style={{
-              width:16, height:3,
-              background:'#2563eb',
-              display:'inline-block', flexShrink:0,
-              borderRadius:2,
-            }}/>
-            Movement path
-          </span>
-          <span style={{ marginLeft:'auto', fontStyle:'italic', color:'#94a3b8' }}>
-            Hover a point to see its timestamp
-          </span>
+          {processed.isStationary ? (
+            <>
+              <span style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                <span style={{
+                  width: 12, height: 12, borderRadius: '50%',
+                  background: '#0B4F6C', border: '2px solid #fff',
+                  boxShadow: '0 1px 3px rgba(0,0,0,0.3)',
+                  display: 'inline-block', flexShrink: 0,
+                }} />
+                Stationary location
+              </span>
+              <span style={{ marginLeft: 'auto', fontStyle: 'italic', color: '#64748b' }}>
+                Resident remained at this location{accuracyM ? ` (±${Math.round(accuracyM)} m GPS accuracy)` : ''}
+              </span>
+            </>
+          ) : (
+            <>
+              <span style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                <span style={{
+                  width: 12, height: 12, borderRadius: '50%',
+                  background: '#16a34a', border: '2px solid #fff',
+                  boxShadow: '0 1px 3px rgba(0,0,0,0.3)',
+                  display: 'inline-block', flexShrink: 0,
+                }} />
+                Sharing started here
+              </span>
+              <span style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                <span style={{
+                  width: 12, height: 12, borderRadius: '50%',
+                  background: '#dc2626', border: '2px solid #fff',
+                  boxShadow: '0 1px 3px rgba(0,0,0,0.3)',
+                  display: 'inline-block', flexShrink: 0,
+                }} />
+                Last known location
+              </span>
+              <span style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                <span style={{
+                  width: 16, height: 3.5,
+                  background: '#0B4F6C',
+                  display: 'inline-block', flexShrink: 0,
+                  borderRadius: 2,
+                }} />
+                Movement path
+              </span>
+              <span style={{ marginLeft: 'auto', fontStyle: 'italic', color: '#94a3b8' }}>
+                Hover or tap any waypoint for timestamp
+              </span>
+            </>
+          )}
         </div>
       )}
 
       {/* ── Map ─────────────────────────────────────────────────────────── */}
-      <div style={{ height: 380, position: 'relative' }}>
+      <div style={{ height: 390, position: 'relative' }}>
         {!currentPos && !startPos && (
           <div style={{
             position:       'absolute',
@@ -497,7 +642,7 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
             alignItems:     'center',
             justifyContent: 'center',
             background:     '#f8fafc',
-            zIndex:         1,
+            zIndex:         500,
             gap:            '0.5rem',
             color:          'var(--cf-text-muted)',
             fontSize:       '0.875rem',
@@ -507,38 +652,97 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
           </div>
         )}
 
+        {/* Street / Satellite toggle */}
+        <MapLayerToggle layer={mapLayer} onChange={setMapLayer} />
+
+        {/* Re-center / Fit button */}
+        {(currentPos || startPos) && (
+          <button
+            type="button"
+            onClick={handleRecenter}
+            title={!isFinished ? 'Re-center on live location & resume auto-follow' : 'Re-center map'}
+            style={{
+              position:       'absolute',
+              bottom:         28,
+              right:          10,
+              zIndex:         450,
+              background:     !isFinished && !followLive ? '#dc2626' : 'rgba(255,255,255,0.95)',
+              color:          !isFinished && !followLive ? '#ffffff' : '#1e293b',
+              border:         '1px solid rgba(15,23,42,0.14)',
+              borderRadius:   8,
+              padding:        '0.35rem 0.65rem',
+              fontSize:       '0.74rem',
+              fontWeight:     600,
+              cursor:         'pointer',
+              boxShadow:      '0 2px 8px rgba(0,0,0,0.16)',
+              display:        'inline-flex',
+              alignItems:     'center',
+              gap:            '0.32rem',
+              backdropFilter: 'blur(6px)',
+            }}
+          >
+            <i className="bi bi-crosshair2" />
+            {!isFinished && !followLive ? 'Resume Follow' : 'Re-center'}
+          </button>
+        )}
+
         <MapContainer
           center={currentPos || startPos || DEFAULT_CENTER}
           zoom={DEFAULT_ZOOM}
           style={{ height: '100%', width: '100%' }}
           whenReady={() => setMapReady(true)}
         >
-          <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          />
+          <BaseTileLayer layer={mapLayer} />
+          <MapResizer />
 
           {/* ── ACTIVE SESSION ──────────────────────────────────────────── */}
           {!isFinished && (
             <>
-              {/* Auto-pan to latest position on every poll update */}
-              {currentPos && mapReady && <MapPanner center={currentPos} />}
-
-              {/* Movement trail */}
-              {trailPositions.length >= 2 && (
-                <Polyline positions={trailPositions} pathOptions={TRAIL_OPTIONS} />
+              {mapReady && (
+                <LiveMapController
+                  center={currentPos}
+                  followLive={followLive}
+                  onUserDrag={() => setFollowLive(false)}
+                  mapInstanceRef={mapInstanceRef}
+                />
               )}
 
-              {/* Current position marker */}
-              {currentPos && <Marker position={currentPos} />}
-
-              {/* Accuracy circle */}
-              {currentPos && accuracyM != null && accuracyM > 0 && (
+              {/* Accuracy circle (rendered below polyline & beacon) */}
+              {currentPos && visualAccuracyRadius != null && (
                 <Circle
                   center={currentPos}
-                  radius={accuracyM}
-                  pathOptions={ACCURACY_CIRCLE_OPTIONS}
+                  radius={visualAccuracyRadius}
+                  pathOptions={LIVE_ACCURACY_CIRCLE_OPTIONS}
                 />
+              )}
+
+              {/* Dual-layer movement trail — ONLY rendered when genuine movement occurred */}
+              {showMovementLine && (
+                <>
+                  <Polyline positions={trailPositions} pathOptions={TRAIL_CASING_OPTIONS} />
+                  <Polyline positions={trailPositions} pathOptions={TRAIL_ACTIVE_OPTIONS} />
+                  {startPos && !isSameCoord(startPos, currentPos) && (
+                    <Marker position={startPos} icon={START_ICON}>
+                      <Tooltip direction="top" offset={[0, -10]} opacity={0.95}>
+                        <span style={{ fontSize: '0.74rem', fontWeight: 600, color: '#15803d' }}>
+                          Started here
+                        </span>
+                      </Tooltip>
+                    </Marker>
+                  )}
+                </>
+              )}
+
+              {/* Pulsing live beacon at current/anchored position */}
+              {currentPos && (
+                <Marker position={currentPos} icon={LIVE_BEACON_ICON}>
+                  <Tooltip direction="top" offset={[0, -14]} opacity={0.96}>
+                    <span style={{ fontSize: '0.75rem', fontWeight: 600 }}>
+                      {session?.reporter?.name || 'Resident'} · {processed.isStationary ? 'Stationary' : 'Moving'}
+                      {accuracyM != null && <><br />GPS accuracy: ±{Math.round(accuracyM)} m</>}
+                    </span>
+                  </Tooltip>
+                </Marker>
               )}
             </>
           )}
@@ -546,69 +750,108 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
           {/* ── FINISHED SESSION — static Movement History ──────────────── */}
           {isFinished && (
             <>
-              {/* Fit map to show full trail on first render */}
-              {trailPositions.length >= 2 && mapReady && (
-                <BoundsFitter positions={trailPositions} />
+              {mapReady && (
+                <LiveMapController
+                  center={null}
+                  followLive={false}
+                  mapInstanceRef={mapInstanceRef}
+                />
               )}
 
-              {/* Full path polyline */}
-              {trailPositions.length >= 2 && (
-                <Polyline positions={trailPositions} pathOptions={HISTORY_TRAIL_OPTIONS} />
+              {mapReady && (trailPositions.length > 0 || startPos) && (
+                <BoundsFitter
+                  positions={showMovementLine ? trailPositions : (startPos ? [startPos] : [])}
+                  sessionId={sessionId}
+                />
               )}
 
-              {/* Hoverable intermediate trail points (exclude first & last) */}
-              {trailPoints.slice(1, -1).map((p, idx) => (
-                <CircleMarker
-                  key={idx}
-                  center={[p.latitude, p.longitude]}
-                  pathOptions={HISTORY_POINT_OPTIONS}
-                  radius={5}
-                >
-                  <Tooltip direction="top" offset={[0, -6]} opacity={0.95}>
-                    <span style={{ fontSize: '0.75rem' }}>
-                      {p.timestamp
-                        ? new Date(p.timestamp).toLocaleString('en-GB', {
-                            hour: '2-digit', minute: '2-digit', second: '2-digit',
-                            day: 'numeric', month: 'short',
-                          })
-                        : 'Unknown time'}
-                    </span>
-                  </Tooltip>
-                </CircleMarker>
-              ))}
+              {processed.isStationary ? (
+                /* ── Stationary finished view: single crisp anchor + accuracy cone ── */
+                <>
+                  {startPos && visualAccuracyRadius != null && (
+                    <Circle
+                      center={startPos}
+                      radius={visualAccuracyRadius}
+                      pathOptions={HISTORY_ACCURACY_CIRCLE_OPTIONS}
+                    />
+                  )}
+                  {startPos && (
+                    <Marker position={startPos} icon={STATIONARY_END_ICON}>
+                      <Tooltip direction="top" offset={[0, -12]} opacity={0.96}>
+                        <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#0B4F6C' }}>
+                          Stationary location
+                          {sessionStartedAt && (
+                            <><br />{fmtDateTime(sessionStartedAt)} – {fmtDateTime(sessionEndedAt)}</>
+                          )}
+                          {accuracyM != null && <><br />Accuracy: ±{Math.round(accuracyM)} m</>}
+                        </span>
+                      </Tooltip>
+                    </Marker>
+                  )}
+                </>
+              ) : (
+                /* ── Moving finished view: clean dual-layer path + waypoints ── */
+                <>
+                  {showMovementLine && (
+                    <>
+                      <Polyline positions={trailPositions} pathOptions={TRAIL_CASING_OPTIONS} />
+                      <Polyline positions={trailPositions} pathOptions={TRAIL_HISTORY_OPTIONS} />
+                    </>
+                  )}
 
-              {/* Start marker */}
-              {startPos && (
-                <Marker position={startPos} icon={START_ICON}>
-                  <Tooltip direction="top" offset={[0, -10]} opacity={0.95} permanent={false}>
-                    <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#15803d' }}>
-                      <i className="bi bi-flag-fill" style={{ marginRight: '0.3rem' }} />
-                      Sharing started here
-                      {startPoint?.timestamp && (
-                        <><br />{new Date(startPoint.timestamp).toLocaleString('en-GB', {
-                          hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short',
-                        })}</>
-                      )}
-                    </span>
-                  </Tooltip>
-                </Marker>
-              )}
+                  {filteredPoints.slice(1, -1).map((p, idx) => (
+                    <CircleMarker
+                      key={idx}
+                      center={[p.latitude, p.longitude]}
+                      pathOptions={HISTORY_POINT_OPTIONS}
+                      radius={4.5}
+                    >
+                      <Tooltip direction="top" offset={[0, -6]} opacity={0.95}>
+                        <span style={{ fontSize: '0.75rem' }}>
+                          {p.timestamp
+                            ? new Date(p.timestamp).toLocaleString('en-GB', {
+                                hour: '2-digit', minute: '2-digit', second: '2-digit',
+                                day: 'numeric', month: 'short',
+                              })
+                            : 'Unknown time'}
+                          {p.accuracy != null && <><br />±{Math.round(p.accuracy)} m</>}
+                        </span>
+                      </Tooltip>
+                    </CircleMarker>
+                  ))}
 
-              {/* End marker — distinct from start */}
-              {endPos && endPos !== startPos && (
-                <Marker position={endPos} icon={END_ICON}>
-                  <Tooltip direction="top" offset={[0, -10]} opacity={0.95} permanent={false}>
-                    <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#b91c1c' }}>
-                      <i className="bi bi-geo-alt-fill" style={{ marginRight: '0.3rem' }} />
-                      Last known location
-                      {endPoint?.timestamp && (
-                        <><br />{new Date(endPoint.timestamp).toLocaleString('en-GB', {
-                          hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short',
-                        })}</>
-                      )}
-                    </span>
-                  </Tooltip>
-                </Marker>
+                  {startPos && (
+                    <Marker position={startPos} icon={START_ICON}>
+                      <Tooltip direction="top" offset={[0, -10]} opacity={0.95}>
+                        <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#15803d' }}>
+                          <i className="bi bi-flag-fill" style={{ marginRight: '0.3rem' }} />
+                          Sharing started here
+                          {startPoint?.timestamp && (
+                            <><br />{new Date(startPoint.timestamp).toLocaleString('en-GB', {
+                              hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short',
+                            })}</>
+                          )}
+                        </span>
+                      </Tooltip>
+                    </Marker>
+                  )}
+
+                  {hasDistinctEnd && (
+                    <Marker position={endPos} icon={END_ICON}>
+                      <Tooltip direction="top" offset={[0, -10]} opacity={0.95}>
+                        <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#b91c1c' }}>
+                          <i className="bi bi-geo-alt-fill" style={{ marginRight: '0.3rem' }} />
+                          Last known location
+                          {endPoint?.timestamp && (
+                            <><br />{new Date(endPoint.timestamp).toLocaleString('en-GB', {
+                              hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short',
+                            })}</>
+                          )}
+                        </span>
+                      </Tooltip>
+                    </Marker>
+                  )}
+                </>
               )}
             </>
           )}
@@ -617,11 +860,11 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
 
       {/* ── Footer ───────────────────────────────────────────────────────── */}
       <div style={{
-        padding:    '0.6rem 1rem',
+        padding:    '0.65rem 1rem',
         borderTop:  '1px solid var(--cf-border-light)',
         display:    'flex',
         flexWrap:   'wrap',
-        gap:        '0.4rem 1.5rem',
+        gap:        '0.45rem 1.25rem',
         fontSize:   '0.78rem',
         color:      'var(--cf-text-secondary)',
         background: '#fafafa',
@@ -630,7 +873,6 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
         {/* ── Active session footer ──────────────────────────────────────── */}
         {!isFinished && (
           <>
-            {/* Last ping */}
             <span>
               <i className="bi bi-clock me-1" />
               Last ping:&nbsp;
@@ -639,30 +881,36 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
               </strong>
             </span>
 
-            {/* Accuracy */}
             {accuracyM != null && (
-              <span>
-                <i className="bi bi-crosshair me-1" />
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                <i className="bi bi-crosshair" />
                 Accuracy: <strong>±{Math.round(accuracyM)} m</strong>
+                <span style={{
+                  fontSize:     '0.68rem',
+                  fontWeight:   600,
+                  padding:      '0.08rem 0.42rem',
+                  borderRadius: 999,
+                  background:   accuracyBadge.bg,
+                  color:        accuracyBadge.color,
+                }}>
+                  {accuracyBadge.label}
+                </span>
               </span>
             )}
 
-            {/* Coordinates */}
             {currentPos && (
-              <span style={{ fontFamily: 'monospace', fontSize: '0.72rem' }}>
+              <span style={{ fontFamily: 'monospace', fontSize: '0.72rem', color: 'var(--cf-text-muted)' }}>
                 {currentPos[0].toFixed(6)}, {currentPos[1].toFixed(6)}
               </span>
             )}
 
-            {/* Trail point count */}
-            {trailPositions.length > 0 && (
-              <span style={{ marginLeft: 'auto' }}>
-                <i className="bi bi-map me-1" />
-                {trailPositions.length} trail point{trailPositions.length !== 1 ? 's' : ''}
-              </span>
-            )}
+            <span style={{ marginLeft: 'auto' }}>
+              <i className="bi bi-map me-1" />
+              {processed.isStationary
+                ? 'No movement detected yet'
+                : `${filteredPoints.length} waypoint${filteredPoints.length !== 1 ? 's' : ''} · ${formatDistance(processed.totalDistanceM)}`}
+            </span>
 
-            {/* Polling note */}
             <span style={{
               width:     '100%',
               fontSize:  '0.7rem',
@@ -671,7 +919,7 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
               marginTop: '0.1rem',
             }}>
               <i className="bi bi-info-circle me-1" />
-              Updates every ~10 s via polling. Position may lag the resident's actual location by up to 10 seconds.
+              Updates every ~10 s via polling with GPS drift filtering enabled. Drag the map anytime to inspect surrounding streets.
             </span>
           </>
         )}
@@ -690,12 +938,18 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
               }
             </span>
 
-            {trailPositions.length > 0 && (
-              <span style={{ marginLeft: 'auto' }}>
-                <i className="bi bi-map me-1" />
-                {trailPositions.length} point{trailPositions.length !== 1 ? 's' : ''} recorded
+            {startPos && (
+              <span style={{ fontFamily: 'monospace', fontSize: '0.72rem', color: 'var(--cf-text-muted)' }}>
+                {(endPos ?? startPos)[0].toFixed(6)}, {(endPos ?? startPos)[1].toFixed(6)}
               </span>
             )}
+
+            <span style={{ marginLeft: 'auto' }}>
+              <i className="bi bi-map me-1" />
+              {processed.isStationary
+                ? 'Stationary session'
+                : `${formatDistance(processed.totalDistanceM)} · ${filteredPoints.length} waypoints`}
+            </span>
 
             <span style={{
               width:     '100%',
@@ -705,18 +959,25 @@ export default function LiveTrackingMap({ sessionId, onEnded, onLocationUpdate }
               marginTop: '0.1rem',
             }}>
               <i className="bi bi-info-circle me-1" />
-              This is a static history view. Hover or tap any point on the path to see its timestamp.
+              {processed.isStationary
+                ? 'GPS drift noise has been filtered out — the resident remained within the shown accuracy radius.'
+                : 'GPS drift noise has been filtered out. Hover or tap any waypoint on the path to see its timestamp.'}
             </span>
           </>
         )}
       </div>
 
-      {/* Inject keyframe once */}
+      {/* Inject keyframes once */}
       <style>{`
         @keyframes ltm-pulse {
           0%   { box-shadow: 0 0 0 0 rgba(220,38,38,0.7); }
           70%  { box-shadow: 0 0 0 8px rgba(220,38,38,0); }
           100% { box-shadow: 0 0 0 0 rgba(220,38,38,0); }
+        }
+        @keyframes ltm-beacon-ring {
+          0%   { transform: scale(0.6); opacity: 0.9; }
+          75%  { transform: scale(1.65); opacity: 0; }
+          100% { transform: scale(1.65); opacity: 0; }
         }
       `}</style>
     </div>

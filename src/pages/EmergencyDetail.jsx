@@ -26,6 +26,7 @@ import api                                   from '../services/api';
 import DashboardLayout                       from '../components/DashboardLayout';
 import LiveTrackingMap                       from '../components/LiveTrackingMap';
 import SessionMessagingPanel                  from '../components/SessionMessagingPanel';
+import { processLocationTrail }              from '../utils/gpsUtils';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -63,9 +64,8 @@ const VALID_STATUSES = ['Acknowledged', 'Escalated', 'Resolved', 'False Alarm'];
 
 // ── Route-link helpers ────────────────────────────────────────────────────────
 
-// Minimum locationTrail length before the "View Full Route" link is worth showing.
-// Fewer than this means the person barely moved, and a route is not meaningful.
-const MIN_TRAIL_POINTS = 3;
+// Minimum filtered movement waypoints before "View Full Route" is meaningful.
+const MIN_TRAIL_POINTS = 2;
 
 // Maximum intermediate waypoints Google Maps accepts through the free URL scheme.
 const MAX_WAYPOINTS = 8;
@@ -96,13 +96,21 @@ const REPORT_POLL_MS = 14_000;
  * @returns {string|null}
  */
 function buildRouteUrl(trail, destination) {
-  if (!trail || trail.length < MIN_TRAIL_POINTS || !destination) return null;
+  if (!trail || !destination) return null;
 
-  const origin = trail[0];
+  // Filter out stationary GPS jitter before building a Google Maps route so a
+  // resident who hasn't moved doesn't generate a nonsensical loop of waypoints.
+  const processed = processLocationTrail(trail, destination);
+  if (processed.isStationary || processed.filteredPoints.length < MIN_TRAIL_POINTS) {
+    return null;
+  }
+
+  const cleanTrail = processed.filteredPoints;
+  const origin     = cleanTrail[0];
 
   // Intermediate points: strip the first (= origin) and last (≈ destination)
   // so they are not duplicated as waypoints.
-  const intermediates = trail.slice(1, -1);
+  const intermediates = cleanTrail.slice(1, -1);
 
   // Downsample to at most MAX_WAYPOINTS evenly-spaced intermediate points.
   let sampled = intermediates;

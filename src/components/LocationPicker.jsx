@@ -46,14 +46,15 @@
  *     that now reaches it.
  */
 
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import {
   MapContainer,
-  TileLayer,
   Marker,
   Circle,
   useMapEvents,
 } from 'react-leaflet';
+import { BaseTileLayer, MapLayerToggle, MapResizer } from './MapControls';
+import { getAccuracyQuality } from '../utils/gpsUtils';
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 const LAGOS_CENTER = [6.5244, 3.3792];   // Default map centre (Lagos, Nigeria)
@@ -76,7 +77,7 @@ const NOMINATIM    = 'https://nominatim.openstreetmap.org';
 //   20 s always elapsed.  80 m is precise enough to drop a useful pin; the
 //   accuracy circle shows the user exactly how tight the fix is.
 const GPS_WATCH_MAX_MS         = 20_000;
-const GPS_ACCURACY_THRESHOLD_M = 80;
+const GPS_ACCURACY_THRESHOLD_M = 30;
 
 // Accuracy-circle appearance
 const ACCURACY_CIRCLE_OPTIONS = {
@@ -142,7 +143,7 @@ function MapController({ controllerRef }) {
 export default function LocationPicker({ value, onChange }) {
   // markerPos drives the visible marker; null = no marker yet
   const [markerPos,     setMarkerPos]    = useState(
-    value?.latitude && value?.longitude
+    value?.latitude != null && value?.longitude != null
       ? [value.latitude, value.longitude]
       : null
   );
@@ -151,6 +152,8 @@ export default function LocationPicker({ value, onChange }) {
   const [geoError,      setGeoError]     = useState('');   // forward-geocode miss
   const [locating,      setLocating]     = useState(false); // browser geolocation
   const [locError,      setLocError]     = useState('');
+  const [mapLayer,      setMapLayer]     = useState('street');
+  const [bestLiveAcc,   setBestLiveAcc]  = useState(null);  // live GPS progress while locating
 
   // accuracyRadius: metres reported by position.coords.accuracy for the best
   // GPS fix we collected, or null when no GPS fix is active.
@@ -176,13 +179,16 @@ export default function LocationPicker({ value, onChange }) {
 
   // ── Sync prop value → internal state (controlled usage) ──────────────────
   useEffect(() => {
-    if (value?.latitude && value?.longitude) {
+    if (value?.latitude != null && value?.longitude != null) {
       setMarkerPos([value.latitude, value.longitude]);
     }
     if (value?.address !== undefined) {
       setAddressText(value.address);
     }
   }, [value]);
+
+  // Clean up pending forward-geocode debounce timer on unmount
+  useEffect(() => () => clearTimeout(debounceRef.current), []);
 
   // ── Map click → reverse-geocode → call onChange ──────────────────────────
   const handleMapClick = useCallback(async ({ lat, lng }) => {
@@ -279,6 +285,7 @@ export default function LocationPicker({ value, onChange }) {
     setLocating(true);
     setLocError('');
     setAccuracyRadius(null);
+    setBestLiveAcc(null);
 
     // Track the best position seen so far (smallest accuracy radius).
     // Plain object — callbacks always close over the same reference.
@@ -324,6 +331,7 @@ export default function LocationPicker({ value, onChange }) {
       setAddressText(addr);
       onChange({ address: addr, latitude: lat, longitude: lng });
       setLocating(false);
+      setBestLiveAcc(null);
     };
 
     // ── onSuccess: collect readings, never geocode ────────────────────────
@@ -334,6 +342,7 @@ export default function LocationPicker({ value, onChange }) {
       if (accuracy < best.accuracy) {
         best.accuracy = accuracy;
         best.pos      = pos;
+        setBestLiveAcc(Math.round(accuracy));
       }
 
       // Early-stop: accuracy threshold met — no need to wait out the full window
@@ -397,10 +406,21 @@ export default function LocationPicker({ value, onChange }) {
         // Zero updates received — GPS is actually broken (no signal, airplane
         // mode, hardware disabled).  This is the only case that shows an error.
         setLocating(false);
+        setBestLiveAcc(null);
         setLocError('Could not get a GPS signal. Please click the map to set your location manually.');
       }
     }, GPS_WATCH_MAX_MS);
   };
+
+  // Dragging the marker gives residents effortless pinpoint fine-tuning
+  const markerEventHandlers = useMemo(() => ({
+    dragend(e) {
+      const ll = e.target.getLatLng();
+      if (ll) handleMapClick({ lat: ll.lat, lng: ll.lng });
+    },
+  }), [handleMapClick]);
+
+  const accQuality = getAccuracyQuality(accuracyRadius);
 
   return (
     <div>
@@ -458,7 +478,9 @@ export default function LocationPicker({ value, onChange }) {
               ? <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
               : <i className="bi bi-crosshair" />
             }
-            {locating ? 'Locating…' : 'My location'}
+            {locating
+              ? (bestLiveAcc != null ? `Refining (±${bestLiveAcc} m)…` : 'Locating…')
+              : 'My location'}
           </button>
         </div>
 
@@ -473,41 +495,54 @@ export default function LocationPicker({ value, onChange }) {
       <p style={{ fontSize: '0.76rem', color: 'var(--cf-text-muted)', marginBottom: '0.5rem', marginTop: 0 }}>
         <i className="bi bi-info-circle me-1" />
         {accuracyRadius !== null
-          ? <>GPS fix acquired — accuracy ≈ {Math.round(accuracyRadius)} m (shown as blue circle).{' '}
-              <strong style={{ color: 'var(--cf-text-secondary)' }}>Not quite right? Tap the map to adjust.</strong></>
-          : 'Click anywhere on the map to drop a pin, or type an address above.'
+          ? <>GPS fix acquired — accuracy ≈ {Math.round(accuracyRadius)} m{' '}
+              <span style={{
+                fontSize: '0.68rem', fontWeight: 600, padding: '0.06rem 0.4rem',
+                borderRadius: 999, background: accQuality.bg, color: accQuality.color,
+                marginRight: '0.35rem',
+              }}>
+                {accQuality.label}
+              </span>
+              <strong style={{ color: 'var(--cf-text-secondary)' }}>Drag the pin or tap the map to fine-tune.</strong></>
+          : 'Tap anywhere on the map to drop a pin, drag it to adjust, or type an address above.'
         }
       </p>
 
       {/* ── Leaflet map ────────────────────────────────────────────────────── */}
       <div style={{
-        height: 320,
+        height: 330,
+        position: 'relative',
         borderRadius: 'var(--cf-radius-md)',
         overflow: 'hidden',
         border: '1.5px solid var(--cf-border)',
       }}>
+        <MapLayerToggle layer={mapLayer} onChange={setMapLayer} />
+
         <MapContainer
           center={markerPos || LAGOS_CENTER}
           zoom={markerPos ? 15 : DEFAULT_ZOOM}
           style={{ height: '100%', width: '100%' }}
         >
-          <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          />
+          <BaseTileLayer layer={mapLayer} />
+          <MapResizer />
 
           <ClickHandler onMapClick={handleMapClick} />
           <MapController controllerRef={mapRef} />
 
-          {markerPos && <Marker position={markerPos} />}
+          {markerPos && (
+            <Marker
+              position={markerPos}
+              draggable
+              eventHandlers={markerEventHandlers}
+            />
+          )}
 
           {/* Accuracy circle — only shown after a GPS fix, not after a manual
-              map click.  The radius (metres) comes directly from the browser's
-              position.coords.accuracy.  Leaflet's Circle takes radius in metres. */}
+              map click.  Visual radius capped at 500 m so coarse fixes stay readable. */}
           {markerPos && accuracyRadius !== null && (
             <Circle
               center={markerPos}
-              radius={accuracyRadius}
+              radius={Math.min(accuracyRadius, 500)}
               pathOptions={ACCURACY_CIRCLE_OPTIONS}
             />
           )}

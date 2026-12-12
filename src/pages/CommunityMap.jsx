@@ -16,13 +16,14 @@
  * proves it's needed, to avoid shipping an unused dependency.
  */
 
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
+import { MapContainer, Marker, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import api from '../services/api';
 import StatusBadge from '../components/StatusBadge';
 import Logo from '../components/Brand/Logo';
+import { BaseTileLayer, MapLayerToggle, MapResizer } from '../components/MapControls';
 
 // ── Defaults ──────────────────────────────────────────────────────────────────
 const LAGOS_CENTER  = [6.5244, 3.3792];
@@ -61,19 +62,48 @@ const STATUS_ICONS = Object.fromEntries(
 );
 const FALLBACK_ICON = makeIcon('#9ca3af');
 
-// ── Sub-component: nudges the map when no external controllerRef needed ───────
-function FitBoundsOnLoad({ issues }) {
-  const map = useMap();
+// ── Sub-component: exposes map instance & fits bounds on initial load ────────
+function MapHelper({ issues, mapRef }) {
+  const map    = useMap();
+  const fitted = useRef(false);
+
   useEffect(() => {
-    const pts = issues.filter(
-      (i) => i.location?.latitude && i.location?.longitude
-    ).map((i) => [i.location.latitude, i.location.longitude]);
+    if (mapRef) mapRef.current = map;
+  }, [map, mapRef]);
+
+  useEffect(() => {
+    if (fitted.current || !map) return;
+    const pts = issues
+      .filter((i) => i.location?.latitude != null && i.location?.longitude != null)
+      .map((i) => [i.location.latitude, i.location.longitude]);
     if (pts.length > 0) {
-      map.fitBounds(pts, { padding: [40, 40], maxZoom: 14 });
+      map.fitBounds(pts, { padding: [44, 44], maxZoom: 15 });
+      fitted.current = true;
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); // intentionally run once after first render with data
+  }, [issues, map]);
+
   return null;
+}
+
+// ── Module-scope Legend (avoids remounting inside render) ─────────────────────
+function StatusLegend() {
+  return (
+    <div style={{
+      display: 'flex', gap: '0.75rem', flexWrap: 'wrap',
+      alignItems: 'center', fontSize: '0.78rem',
+    }}>
+      {Object.entries(STATUS_COLOR).map(([status, color]) => (
+        <span key={status} style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+          <span style={{
+            display: 'inline-block', width: 10, height: 10,
+            borderRadius: '50%', background: color,
+            border: '1.5px solid rgba(0,0,0,0.15)',
+          }} />
+          {status}
+        </span>
+      ))}
+    </div>
+  );
 }
 
 const STATUSES   = ['Pending', 'Under Review', 'Assigned', 'In Progress', 'Resolved', 'Rejected'];
@@ -87,6 +117,9 @@ export default function CommunityMap() {
   // Client-side filters (no re-fetch)
   const [catFilter,    setCatFilter]    = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [mapLayer,     setMapLayer]     = useState('street');
+  const [locatingMe,   setLocatingMe]   = useState(false);
+  const mapRef = useRef(null);
 
   // ── Fetch all issues (up to limit=500; extend if needed) ─────────────────
   useEffect(() => {
@@ -104,31 +137,32 @@ export default function CommunityMap() {
   // ── Client-side filter ────────────────────────────────────────────────────
   const visible = useMemo(() => {
     return allIssues.filter((issue) => {
-      if (!issue.location?.latitude || !issue.location?.longitude) return false;
+      if (issue.location?.latitude == null || issue.location?.longitude == null) return false;
       if (catFilter    && issue.category?._id !== catFilter)   return false;
       if (statusFilter && issue.status !== statusFilter)        return false;
       return true;
     });
   }, [allIssues, catFilter, statusFilter]);
 
-  // ── Legend ────────────────────────────────────────────────────────────────
-  const Legend = () => (
-    <div style={{
-      display: 'flex', gap: '0.75rem', flexWrap: 'wrap',
-      alignItems: 'center', fontSize: '0.78rem',
-    }}>
-      {Object.entries(STATUS_COLOR).map(([status, color]) => (
-        <span key={status} style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-          <span style={{
-            display: 'inline-block', width: 10, height: 10,
-            borderRadius: '50%', background: color,
-            border: '1.5px solid rgba(0,0,0,0.15)',
-          }} />
-          {status}
-        </span>
-      ))}
-    </div>
-  );
+  const handleFitAll = useCallback(() => {
+    const map = mapRef.current;
+    if (!map || visible.length === 0) return;
+    const pts = visible.map((i) => [i.location.latitude, i.location.longitude]);
+    map.fitBounds(pts, { padding: [44, 44], maxZoom: 15, animate: true });
+  }, [visible]);
+
+  const handleNearMe = useCallback(() => {
+    if (!navigator.geolocation || !mapRef.current) return;
+    setLocatingMe(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        mapRef.current?.flyTo([pos.coords.latitude, pos.coords.longitude], 15, { duration: 0.7 });
+        setLocatingMe(false);
+      },
+      () => setLocatingMe(false),
+      { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 }
+    );
+  }, []);
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--cf-bg)' }}>
@@ -201,12 +235,12 @@ export default function CommunityMap() {
         <span style={{ fontSize: '0.78rem', color: 'var(--cf-text-muted)' }}>
           {visible.length} pin{visible.length !== 1 ? 's' : ''} shown
           {allIssues.length - visible.length > 0
-            ? ` (${allIssues.filter(i => !i.location?.latitude).length} without coordinates hidden)`
+            ? ` (${allIssues.filter((i) => i.location?.latitude == null).length} without coordinates hidden)`
             : ''}
         </span>
 
         <div style={{ marginLeft: 'auto' }}>
-          <Legend />
+          <StatusLegend />
         </div>
       </div>
 
@@ -235,18 +269,58 @@ export default function CommunityMap() {
         )}
 
         {!error && (
-          <MapContainer
-            center={LAGOS_CENTER}
-            zoom={DEFAULT_ZOOM}
-            style={{ height: '100%', width: '100%', minHeight: '80vh' }}
-          >
-            <TileLayer
-              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-            />
+          <>
+            <MapLayerToggle layer={mapLayer} onChange={setMapLayer} />
 
-            {/* Fit bounds after first meaningful render */}
-            {!loading && visible.length > 0 && <FitBoundsOnLoad issues={visible} />}
+            {/* Floating quick actions: Near Me + Fit All */}
+            <div style={{
+              position: 'absolute', bottom: 28, right: 12, zIndex: 450,
+              display: 'flex', gap: '0.4rem',
+            }}>
+              <button
+                type="button"
+                onClick={handleNearMe}
+                disabled={locatingMe}
+                title="Fly to my current location"
+                style={{
+                  background: 'rgba(255,255,255,0.95)', color: '#1e293b',
+                  border: '1px solid rgba(15,23,42,0.14)', borderRadius: 8,
+                  padding: '0.38rem 0.7rem', fontSize: '0.76rem', fontWeight: 600,
+                  cursor: 'pointer', boxShadow: '0 2px 8px rgba(0,0,0,0.16)',
+                  display: 'inline-flex', alignItems: 'center', gap: '0.32rem',
+                }}
+              >
+                <i className={`bi ${locatingMe ? 'bi-hourglass-split' : 'bi-crosshair'}`} />
+                {locatingMe ? 'Locating…' : 'Near me'}
+              </button>
+              {visible.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleFitAll}
+                  title="Fit all visible issue pins"
+                  style={{
+                    background: 'rgba(255,255,255,0.95)', color: '#1e293b',
+                    border: '1px solid rgba(15,23,42,0.14)', borderRadius: 8,
+                    padding: '0.38rem 0.7rem', fontSize: '0.76rem', fontWeight: 600,
+                    cursor: 'pointer', boxShadow: '0 2px 8px rgba(0,0,0,0.16)',
+                    display: 'inline-flex', alignItems: 'center', gap: '0.32rem',
+                  }}
+                >
+                  <i className="bi bi-arrows-fullscreen" />
+                  Fit all
+                </button>
+              )}
+            </div>
+
+            <MapContainer
+              center={LAGOS_CENTER}
+              zoom={DEFAULT_ZOOM}
+              style={{ height: '100%', width: '100%', minHeight: '80vh' }}
+            >
+              <BaseTileLayer layer={mapLayer} />
+              <MapResizer />
+
+              {!loading && <MapHelper issues={visible} mapRef={mapRef} />}
 
             {visible.map((issue) => (
               <Marker
@@ -305,6 +379,7 @@ export default function CommunityMap() {
               </Marker>
             ))}
           </MapContainer>
+          </>
         )}
       </div>
     </div>
