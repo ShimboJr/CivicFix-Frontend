@@ -133,7 +133,7 @@ export default function PublicNav() {
             */}
             <span style={{ position: 'relative', display: 'inline-block' }}>
               <a
-                href="https://drive.google.com/file/d/1zyGQ2FlItsAu-g3ANz4zLL_J3ds6A9Bq/view?usp=drivesdk"
+                href="https://drive.google.com/file/d/1ynt2cix5PeUrDyir7BA0w2nG3I5LRZfs/view?usp=drivesdk"
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={close}
