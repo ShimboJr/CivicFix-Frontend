@@ -7,7 +7,9 @@
  *   node generate-icons.mjs
  *
  * Outputs:
+ *   public/favicon.ico                   (multi-size 16/32/48 ICO for scrapers & legacy)
  *   public/icons/favicon-32.png          (32×32 — rounded tile)
+ *   public/icons/favicon-48.png          (48×48 — Google favicon crawler standard)
  *   public/icons/apple-touch-icon.png    (180×180 — full-bleed iOS tile)
  *   public/icons/icon-192.png            (192×192 — rounded tile)
  *   public/icons/icon-512.png            (512×512 — rounded tile)
@@ -18,7 +20,7 @@
  */
 
 import sharp from 'sharp';
-import { readFileSync, mkdirSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -150,17 +152,57 @@ function buildOgImageSvg() {
   </svg>`);
 }
 
-async function makeRoundedIcon(size, outputPath) {
-  const svgBuf = readFileSync(SRC_SVG);
-  // High density ensures crisp anti-aliased rasterisation even at 512×512
+async function makeRoundedIconBuffer(size) {
+  const svgBuf  = readFileSync(SRC_SVG);
   const density = Math.max(144, Math.ceil((size / 64) * 96));
 
-  await sharp(svgBuf, { density })
+  return sharp(svgBuf, { density })
     .resize(size, size)
     .png()
-    .toFile(outputPath);
+    .toBuffer();
+}
 
+async function makeRoundedIcon(size, outputPath) {
+  const buf = await makeRoundedIconBuffer(size);
+  writeFileSync(outputPath, buf);
   console.log(`✅  ${size}×${size}  →  ${outputPath}`);
+}
+
+/**
+ * Pack PNG frames (16×16, 32×32, 48×48) into a standard binary ICO container
+ * (modern Windows Vista+ / browser / crawler spec supports PNG-encoded frames).
+ */
+async function makeFaviconIco(outputPath) {
+  const sizes  = [16, 32, 48];
+  const frames = await Promise.all(sizes.map((s) => makeRoundedIconBuffer(s)));
+
+  const headerSize = 6;
+  const dirEntrySize = 16;
+  let dataOffset = headerSize + dirEntrySize * frames.length;
+
+  const header = Buffer.alloc(headerSize);
+  header.writeUInt16LE(0, 0);             // Reserved
+  header.writeUInt16LE(1, 2);             // Type: 1 = ICO
+  header.writeUInt16LE(frames.length, 4); // Image count
+
+  const dirEntries = frames.map((png, idx) => {
+    const size = sizes[idx];
+    const entry = Buffer.alloc(dirEntrySize);
+    entry.writeUInt8(size === 256 ? 0 : size, 0); // Width
+    entry.writeUInt8(size === 256 ? 0 : size, 1); // Height
+    entry.writeUInt8(0, 2);                       // Color palette
+    entry.writeUInt8(0, 3);                       // Reserved
+    entry.writeUInt16LE(1, 4);                    // Color planes
+    entry.writeUInt16LE(32, 6);                   // Bits per pixel
+    entry.writeUInt32LE(png.length, 8);           // Image size in bytes
+    entry.writeUInt32LE(dataOffset, 12);          // Offset to PNG data
+    dataOffset += png.length;
+    return entry;
+  });
+
+  const icoBuffer = Buffer.concat([header, ...dirEntries, ...frames]);
+  writeFileSync(outputPath, icoBuffer);
+  console.log(`✅  16/32/48 ICO  →  ${outputPath}`);
 }
 
 async function makeFullBleedIcon(size, outputPath, markFraction) {
@@ -176,7 +218,9 @@ async function makeFullBleedIcon(size, outputPath, markFraction) {
 
 (async () => {
   try {
+    await makeFaviconIco(join(__dirname, 'public/favicon.ico'));
     await makeRoundedIcon(32,   join(__dirname, 'public/icons/favicon-32.png'));
+    await makeRoundedIcon(48,   join(__dirname, 'public/icons/favicon-48.png'));
     await makeFullBleedIcon(180, join(__dirname, 'public/icons/apple-touch-icon.png'), 0.72);
     await makeRoundedIcon(192,  join(__dirname, 'public/icons/icon-192.png'));
     await makeRoundedIcon(512,  join(__dirname, 'public/icons/icon-512.png'));
